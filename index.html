@@ -96,12 +96,7 @@
   .param .v { font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
   button { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
   button.primario { background:var(--head); color:var(--head-fg); border-color:var(--head); }
-  form#formDiv { display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:10px; margin-top:16px; align-items:end; }
-  form#formDiv label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
-  form#formDiv input { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
   .botoes { display:flex; gap:8px; }
-  @media (max-width: 700px) { form#formDiv { grid-template-columns: 1fr; } }
-  td.acoes { text-align:right; white-space:nowrap; }
   .rodape { margin-top:12px; font-size:12px; color:var(--muted); }
   .marca { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
   .marca #meta { margin:0; }
@@ -215,15 +210,6 @@
       <div class="param"><div class="l">Rendimento por dia útil a cada 1 real</div><div class="v" id="p-taxa">-</div></div>
       <div class="param"><div class="l">Data para o cálculo final de dias úteis</div><div class="v" id="p-data">-</div></div>
     </div>
-    <form id="formDiv">
-      <label>Descrição <input id="dDesc" type="text" required></label>
-      <label>Data <input id="dData" type="date" required></label>
-      <label>Valor (pagamento negativo) <input id="dValor" type="number" step="0.01" required></label>
-      <div class="botoes">
-        <button type="submit" class="primario" id="dSalvar">Adicionar</button>
-        <button type="button" id="dCancelar" style="display:none;">Cancelar</button>
-      </div>
-    </form>
     <div class="rodape" id="r-dividas"></div>
   </section>
 </main>
@@ -279,8 +265,6 @@ const estado = {
   acertos: null,            // { rows, monthKeys }
   totais: null,             // Map mês -> { Nat, Vi }
   div: null,                // { matriz, taxa, modelo }
-  escrita: false,           // grava no OneDrive?
-  editando: null,           // linha em edição na Dívidas
   mesGastos: mesSeguinte(),
   aba: "gastos",
   // OneDrive
@@ -303,10 +287,6 @@ const serialDeData = (s) => new Date(EPOCA + s * DIA);
 const dataDeSerial = (s) => {
   const d = serialDeData(s);
   return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
-};
-const serialDeInput = (iso) => {
-  const [y, m, d] = iso.split("-").map(Number);
-  return Math.round((Date.UTC(y, m - 1, d) - EPOCA) / DIA);
 };
 const serialHoje = () => {
   const h = new Date();
@@ -595,94 +575,23 @@ function renderMesXMes() {
 
 /* ---------- Render: Dívidas ---------- */
 function renderDividas() {
-  const { div, escrita } = estado;
+  const { div } = estado;
   const hoje = serialHoje();
   $("p-taxa").textContent = div.taxa.toLocaleString("pt-BR", { maximumSignificantDigits: 12 });
   $("p-data").textContent = dataDeSerial(hoje);
   const cls = (v) => (v < 0 ? ' class="neg"' : "");
   const cabA = `<thead><tr><th>Descrição</th><th>Data</th><th>Valor</th><th>Saldo</th></tr></thead><tbody>`;
-  const cabB = `<thead><tr><th>Dias úteis</th><th>Rendimento Estimado</th>${escrita ? "<th></th>" : ""}</tr></thead><tbody>`;
+  const cabB = `<thead><tr><th>Dias úteis</th><th>Rendimento Estimado</th></tr></thead><tbody>`;
   let a = "", b = "";
   for (const l of div.modelo.linhas) {
     a += `<tr><td>${l.descricao}</td><td>${l.data === null ? "" : dataDeSerial(l.data)}</td><td${cls(l.valor)}>${BRL.format(l.valor)}</td><td${cls(l.saldo)}>${BRL.format(l.saldo)}</td></tr>`;
-    b += `<tr><td>${l.dias === null ? "" : l.dias}</td><td>${l.estimado === null ? "" : BRL.format(l.estimado)}</td>${escrita ? `<td class="acoes"><button data-editar="${l.row}">Editar</button> <button data-excluir="${l.row}">Excluir</button></td>` : ""}</tr>`;
+    b += `<tr><td>${l.dias === null ? "" : l.dias}</td><td>${l.estimado === null ? "" : BRL.format(l.estimado)}</td></tr>`;
   }
   a += `<tr class="total"><td>Total</td><td></td><td></td><td>${BRL.format(div.modelo.saldoFinal)}</td></tr>`;
-  b += `<tr class="total"><td></td><td>${BRL.format(div.modelo.estimadoTotal)}</td>${escrita ? "<td></td>" : ""}</tr>`;
+  b += `<tr class="total"><td></td><td>${BRL.format(div.modelo.estimadoTotal)}</td></tr>`;
   $("t-dividas").innerHTML = cabA + a + "</tbody>";
   $("t-dividas-rend").innerHTML = cabB + b + "</tbody>";
-  $("formDiv").style.display = escrita ? "grid" : "none";
-  $("r-dividas").textContent = escrita
-    ? "Cada alteração é gravada direto na aba Dívidas Vi do arquivo no OneDrive. Rendimento Estimado = dias úteis até a próxima movimentação (ou hoje) × taxa × saldo."
-    : "";
-  document.querySelectorAll("[data-editar]").forEach(b => b.onclick = () => editarDivida(Number(b.dataset.editar)));
-  document.querySelectorAll("[data-excluir]").forEach(b => b.onclick = () => excluirDivida(Number(b.dataset.excluir)));
 }
-
-/* ---------- Dívidas: formulário e escrita ---------- */
-function limparFormDiv() {
-  estado.editando = null;
-  $("dDesc").value = ""; $("dData").value = ""; $("dValor").value = "";
-  $("dSalvar").textContent = "Adicionar";
-  $("dCancelar").style.display = "none";
-}
-
-function editarDivida(row) {
-  const l = estado.div.modelo.linhas.find(x => x.row === row);
-  if (!l) return;
-  estado.editando = row;
-  $("dDesc").value = l.descricao;
-  $("dData").value = l.data === null ? "" : serialDeData(l.data).toISOString().slice(0, 10);
-  $("dValor").value = l.valor;
-  $("dSalvar").textContent = "Salvar alteração";
-  $("dCancelar").style.display = "inline-block";
-  $("dDesc").focus();
-}
-
-async function excluirDivida(row) {
-  if (!confirm("Excluir este lançamento da planilha?")) return;
-  await executarEscrita(async (base) => {
-    await gfetch("POST", `${base}/range(address='A${row}:G${row}')/delete`, { shift: "Up" });
-    await reescreverTotal(base);
-  });
-}
-
-async function executarEscrita(acao) {
-  try {
-    $("meta").textContent = "Gravando…";
-    const base = baseWorkbook();
-    await acao(base);
-    await recarregarDividasOneDrive();
-    $("erro").textContent = "";
-    renderDividas();
-    $("meta").textContent = "Gravado no OneDrive.";
-  } catch (e) {
-    $("erro").textContent = e.message || String(e);
-    $("meta").textContent = "";
-  }
-}
-
-$("dCancelar").onclick = limparFormDiv;
-
-$("formDiv").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const desc = $("dDesc").value.trim();
-  const serial = serialDeInput($("dData").value);
-  const valor = Number($("dValor").value);
-  if (!desc || !$("dData").value || Number.isNaN(valor)) return;
-  if (estado.editando === null) {
-    await executarEscrita(async (base) => {
-      const modelo = estado.div.modelo;
-      await adicionarLinha(base, modelo, desc, serial, valor);
-    });
-  } else {
-    const row = estado.editando;
-    await executarEscrita(async (base) => {
-      await gfetch("PATCH", `${base}/range(address='A${row}:C${row}')`, { values: [[desc, serial, valor]] });
-    });
-  }
-  limparFormDiv();
-});
 
 /* ---------- Microsoft Graph (OneDrive) ---------- */
 async function garantirMsal() {
@@ -736,38 +645,6 @@ async function recarregarDividasOneDrive() {
   estado.div = { matriz: range.values, taxa, modelo: calcularDividas(range.values, taxa, serialHoje()) };
 }
 
-// Inclui uma linha: usa a primeira linha livre antes do Total, ou insere uma antes dele
-async function adicionarLinha(base, modelo, desc, serial, valor) {
-  const ultimaLinha = modelo.linhas.length ? modelo.linhas[modelo.linhas.length - 1].row : 2;
-  let r;
-  if (modelo.tot && ultimaLinha + 1 < modelo.tot) {
-    r = ultimaLinha + 1;
-  } else {
-    r = modelo.tot || ultimaLinha + 1;
-    if (modelo.tot) {
-      await gfetch("POST", `${base}/range(address='A${modelo.tot}:G${modelo.tot}')/insert`, { shift: "Down" });
-      await reescreverTotal(base);
-    }
-  }
-  await gfetch("PATCH", `${base}/range(address='A${r}:C${r}')`, { values: [[desc, serial, valor]] });
-  await gfetch("PATCH", `${base}/range(address='D${r}')`, { formulas: [[`=SUM($C$3:C${r})`]] });
-  await gfetch("PATCH", `${base}/range(address='F${r}')`, { formulas: [[`=IF(B${r}="","",NETWORKDAYS(B${r},IF(B${r + 1}="",$K$2,B${r + 1})))`]] });
-  await gfetch("PATCH", `${base}/range(address='G${r}')`, { formulas: [[`=IF(D${r}="","",(F${r}*$K$1)*D${r})`]] });
-}
-
-// Ajusta as fórmulas da linha de Total depois de inserir ou excluir linhas
-async function reescreverTotal(base) {
-  const range = await gfetch("GET", `${base}/range(address='A1:G200')`);
-  let tot = null;
-  for (let r = 3; r <= range.values.length + 1; r++) {
-    if ((range.values[r - 1] || [])[2] === "Total") { tot = r; break; }
-  }
-  if (!tot) return;
-  const ult = tot - 1;
-  await gfetch("PATCH", `${base}/range(address='G${tot}')`, { formulas: [[`=SUM(G3:G${ult})`]] });
-  await gfetch("PATCH", `${base}/range(address='D${tot}')`, { formulas: [[`=LOOKUP(2,1/(D3:D${ult}<>""),D3:D${ult})`]] });
-}
-
 /* ---------- Carregamento ---------- */
 function processar(wb) {
   estado.wb = wb;
@@ -793,7 +670,6 @@ async function sincronizarOneDrive() {
   const bytes = new Uint8Array(await resp.arrayBuffer());
   processar(XLSX.read(bytes, { type: "array" }));
   await recarregarDividasOneDrive();
-  estado.escrita = true;
   atualizarVisao();
   $("meta").textContent = `Dados atualizados em ${formatarQuando(new Date().toISOString())}.`;
   try {
@@ -815,7 +691,6 @@ async function carregarSnapshot() {
   try { bytes = await decifrar(obj, senha); } catch (e) { localStorage.removeItem("senhaVi"); throw new Error("Senha incorreta."); }
   localStorage.setItem("senhaVi", senha);
   carregarLocal(XLSX.read(bytes, { type: "array" }));
-  estado.escrita = false;
   atualizarVisao();
   const quando = obj.publicadoEm ? formatarQuando(obj.publicadoEm) : "";
   $("meta").textContent = `Dados atualizados em ${quando}.`;
@@ -874,7 +749,6 @@ function carregarLocal(wb) {
   const matriz = XLSX.utils.sheet_to_json(ws, { header: 1, range: "A1:G200", defval: "", raw: true });
   const taxa = ws["K1"] ? ws["K1"].v : 0;
   estado.div = { matriz, taxa, modelo: calcularDividas(matriz, taxa, serialHoje()) };
-  estado.escrita = false;
 }
 
 /* ---------- Navegação ---------- */
